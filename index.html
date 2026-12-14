@@ -77,12 +77,12 @@ body.ses #nav{display:none}
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
 .tile{background:var(--card);border-radius:16px;padding:14px;box-shadow:var(--shadow)}
 .tile b{display:block;font-size:26px;line-height:1.1;letter-spacing:-.02em}
-.tile span{color:var(--mut);font-size:13.5px}
+.tile span{display:block;color:var(--mut);font-size:13.5px;line-height:1.3;margin-top:4px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.mode{background:var(--card);border-radius:16px;padding:14px;box-shadow:var(--shadow);min-height:92px;display:flex;flex-direction:column;justify-content:space-between}
+.mode{background:var(--card);border-radius:16px;padding:14px;box-shadow:var(--shadow);min-height:92px;display:flex;flex-direction:column;justify-content:flex-start}
 .mode b{font-size:16.5px;line-height:1.2}
 .mode span{color:var(--mut);font-size:13.5px;line-height:1.3;margin-top:6px}
-.mode.wide{grid-column:1/3;min-height:0;flex-direction:row;align-items:center;gap:12px}
+.mode.wide{grid-column:1/3;min-height:0;flex-direction:row;align-items:center;justify-content:space-between;gap:12px}.mode.wide span{margin-top:0}
 .mode.hot{background:var(--acc);color:var(--acc-ink)}.mode.hot span{color:inherit;opacity:.85}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{padding:9px 14px;border-radius:99px;background:var(--card);box-shadow:inset 0 0 0 1.5px var(--line);font-weight:600;font-size:15px}
@@ -120,8 +120,9 @@ body.ses #nav{display:none}
 .tk.used{visibility:hidden}
 textarea,input[type=text]{width:100%;font:inherit;font-size:19px;color:var(--ink);background:var(--card);border:1.5px solid var(--line);border-radius:15px;padding:14px;outline:none;resize:none;-webkit-appearance:none}
 textarea:focus,input[type=text]:focus{border-color:var(--acc)}
-.keys{display:flex;gap:6px;margin:10px 0 14px;flex-wrap:wrap}
-.keys button{flex:1;min-width:34px;padding:9px 0;text-align:center;border-radius:10px;background:var(--card);box-shadow:inset 0 0 0 1.5px var(--line);font-size:18px;font-weight:600}
+.keys{display:grid;grid-template-columns:repeat(9,1fr);gap:5px;margin:10px 0 14px}
+.keys:empty{display:none}
+.keys button{min-width:0;padding:10px 0;text-align:center;border-radius:10px;background:var(--card);box-shadow:inset 0 0 0 1.5px var(--line);font-size:18px;font-weight:600}
 .fb{margin-top:20px;border-radius:18px;padding:16px;background:var(--good-soft)}
 .fb.bad{background:var(--bad-soft)}
 .fb h3{font-size:19px;color:var(--good);margin-bottom:4px}
@@ -137,6 +138,8 @@ textarea:focus,input[type=text]:focus{border-color:var(--acc)}
 .rule .ex{background:var(--acc-soft);border-radius:12px;padding:10px 12px}
 .tw{overflow-x:auto;margin:10px 0}
 table.vt{border-collapse:collapse;width:100%;font-size:15.5px}
+@media (max-width:430px){table.vt{font-size:14.5px}table.vt th,table.vt td{padding:7px 5px!important}}
+table.vt th:first-child,table.vt td:first-child{padding-left:0!important}
 table.vt th,table.vt td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 table.vt th{font-size:13px;color:var(--mut);font-weight:700}
 .muted{color:var(--mut)}.small{font-size:14px}.strike{text-decoration:line-through;color:var(--bad)}
@@ -152,6 +155,9 @@ table.vt th{font-size:13px;color:var(--mut);font-weight:700}
 #modal{position:fixed;inset:0;background:rgba(10,12,20,.5);display:none;z-index:20;align-items:flex-end;justify-content:center}
 #modal.on{display:flex}
 #modal .sheet{background:var(--bg);width:100%;max-width:560px;max-height:88dvh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 20px)}
+#modal .mx{position:sticky;top:0;height:0;display:flex;justify-content:flex-end;z-index:2}
+#modal .mx button{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-size:22px;color:var(--mut);background:var(--card);box-shadow:var(--shadow);flex:none;margin-top:-4px}
+#modal .sheet h2{padding-right:44px}
 #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 100px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:99px;font-size:15px;font-weight:600;z-index:30;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:1}
 .lv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
@@ -213,7 +219,7 @@ function chunk(a, n) { const o = []; for (let i = 0; i < a.length; i += n) o.pus
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const fmtMin = s => s < 60 ? '0' : String(Math.round(s / 60));
 function toast(t) { $toast.textContent = t; $toast.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => $toast.classList.remove('on'), 1800); }
-function modal(node) { $modal.replaceChildren(h('div', { class: 'sheet' }, node, h('button', { class: 'btn sec2', style: 'margin-top:16px', onclick: closeModal }, 'Schließen'))); $modal.classList.add('on'); }
+function modal(node) { $modal.replaceChildren(h('div', { class: 'sheet' }, h('div', { class: 'mx' }, h('button', { 'aria-label': 'Schließen', onclick: closeModal }, '×')), node, h('button', { class: 'btn sec2', style: 'margin-top:16px', onclick: closeModal }, 'Schließen'))); $modal.classList.add('on'); }
 function closeModal() { $modal.classList.remove('on'); $modal.replaceChildren(); }
 $modal.addEventListener('click', e => { if (e.target === $modal) closeModal(); });
 const ICON = {
@@ -628,7 +634,7 @@ const push = fn => { stack.push(fn); render(); window.scrollTo(0, 0); };
 const backBtn = () => h('button', { class: 'back', onclick: () => { stack.pop(); render(); } }, '‹ Zurück');
 function viewStart() {
   $nav.replaceChildren();
-  const inp = h('input', { type: 'text', placeholder: 'Dein Vorname (bleibt nur auf diesem Gerät)', autocomplete: 'off', value: S.name || '' });
+  const inp = h('input', { type: 'text', placeholder: 'Dein Vorname', autocomplete: 'off', value: S.name || '' });
   $app.replaceChildren(
     h('div', { class: 'hd', style: 'margin-top:26px' }, h('div', null, h('h1', null, 'Mi Español'), h('p', null, 'Mexikanisches Spanisch – neu gestartet.'))),
     h('div', { class: 'card' }, h('b', null, 'Dein Start: Etappe 2 · Mein Tag'),
@@ -636,7 +642,8 @@ function viewStart() {
       h('p', { class: 'sub' }, 'Das ist dein gemessener Stand. Die Grundlagen überspringst du – sie bleiben als Auffrischung offen. Schwerpunkte: Verbformen, Präpositionen, Vergangenheit, Schreiben.')),
     h('div', { class: 'card' }, h('b', null, 'So funktioniert es'),
       h('p', { class: 'sub', style: 'margin-top:6px' }, 'Kurze Lektionen von leicht nach schwer: erst erkennen, dann bauen, dann selbst schreiben. Alles läuft ohne Internet.')),
-    inp, h('button', { class: 'btn', style: 'margin-top:12px', onclick: () => { S.name = inp.value.trim().slice(0, 30); S.started = true; S.open = { s2: true }; save(); initContent(); render(); } }, 'Los geht’s'));
+    inp, h('p', { class: 'sub', style: 'margin:6px 4px 0;font-size:13.5px' }, 'Für die Beispielsätze. Bleibt nur auf diesem Gerät.'),
+    h('button', { class: 'btn', style: 'margin-top:12px', onclick: () => { S.name = inp.value.trim().slice(0, 30); S.started = true; S.open = { s2: true }; save(); initContent(); render(); } }, 'Los geht’s'));
 }
 function offlinePill() { return h('span', { class: 'pill' + (offline ? '' : ' off') }, offline ? '✓ Offline bereit' : 'Noch nicht offline'); }
 function viewLearn() {
@@ -706,7 +713,7 @@ function viewPractice() {
       m('Hören', allOf('[ld]').length + ' Texte und Dialoge', () => push(() => listView('Hören', 'Erst hören, dann Fragen, dann der Text.', allOf('[ld]')))),
       m('Lesen', allOf('r').length + ' Texte mit Aufgaben', () => push(() => listView('Lesen', 'Text, Übersetzung auf Tippen, dann Aufgaben.', allOf('r')))),
       m('Schreiben', C.writes.length + ' Themen mit Musterlösung', () => push(viewWrites)),
-      weak ? m('Meine Fehler', weak + ' Aufgaben, die schon mal falsch waren', () => round('Meine Fehler', weakSteps)) : null));
+      weak ? m('Meine Fehler', (weak === 1 ? '1 Aufgabe, die schon mal falsch war' : weak + ' Aufgaben, die schon mal falsch waren'), () => round('Meine Fehler', weakSteps)) : null));
 }
 function streak() { let n = 0; const d = new Date(); for (let i = 0; i < 400; i++) { const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); if (S.log[k] && (S.log[k].sec > 0 || S.log[k].r + S.log[k].w > 0)) n++; else if (i > 0) break; d.setDate(d.getDate() - 1); } return n; }
 function viewMe() {
@@ -721,7 +728,7 @@ function viewMe() {
       h('div', { class: 'tile' }, h('b', null, fmtMin(lg.sec) + ' Min'), h('span', null, 'heute gelernt')),
       h('div', { class: 'tile' }, h('b', null, streak() + (streak() === 1 ? ' Tag' : ' Tage')), h('span', null, 'in Folge')),
       h('div', { class: 'tile' }, h('b', null, dl + ' / ' + allL.length), h('span', null, 'Lektionen geschafft')),
-      h('div', { class: 'tile' }, h('b', null, sure + ' / ' + its.length), h('span', null, 'Aufgaben sicher · gesehen'))),
+      h('div', { class: 'tile' }, h('b', null, sure + ' / ' + its.length), h('span', null, 'geübte Aufgaben sitzen'))),
     h('div', { class: 'card' }, h('b', null, 'Etappen'), C.stages.map(st => { const L = st.units.flatMap(lessons), d = L.filter(done).length; return h('div', { style: 'margin-top:12px' },
       h('div', { style: 'display:flex;justify-content:space-between;font-size:15px;margin-bottom:5px' }, h('span', null, st.t), h('span', { class: 'muted' }, d + ' / ' + L.length)), h('div', { class: 'bar g' }, h('i', { style: 'width:' + (L.length ? 100 * d / L.length : 0) + '%' }))); })),
     h('div', { class: 'card' }, h('b', null, 'Dein Start'),
