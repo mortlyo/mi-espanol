@@ -184,6 +184,7 @@ function load() {
   try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
   if (!S || typeof S !== 'object') S = { v: 1, name: '', started: false, sound: true, slow: false, les: {}, it: {}, log: {}, open: {} };
   for (const k of ['les', 'it', 'log', 'open']) if (!S[k]) S[k] = {};
+  if (!Array.isArray(S.wr)) S.wr = [];   // the learner's own written texts, kept so someone can correct them later
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } }
 function initContent() {
@@ -197,6 +198,8 @@ function initContent() {
     (u.gaps || []).forEach((g, i) => { g.key = 'g|' + u.id + '|' + i; ITEM[g.key] = { k: 'g', u, g }; });
   }
   C.preps.forEach((p, i) => { p.key = 'p|' + i; ITEM[p.key] = { k: 'p', p }; });
+  // one review item per verb form (tense, verb, person): a form answered wrong comes back in "Wiederholen" and "Meine Fehler"
+  for (const inf in C.verbs) for (const t in TENSE) if (C.verbs[inf][TENSE[t][0]]) for (let p = 0; p < 5; p++) ITEM['v|' + t + '|' + inf + '|' + p] = { k: 'v', tense: t, inf, p };
   for (const t in C.topics) C.topics[t] = C.topics[t].map(x => { const w = { es: x[0], de: x[1], key: 'w|' + x[0] }; if (!ITEM[w.key]) ITEM[w.key] = { k: 'w', w, topic: t }; return w; });
 }
 
@@ -336,15 +339,18 @@ const gapType = g => ({ k: 'type', label: 'Füll die Lücke', q: g.text, sub: g.
 function gapSteps(gs) { return gs.map(g => gapMc(g, gs)).concat(shuffle(gs).map(gapType)); }
 const TENSE = { pres: ['pr', 'Präsens'], past: ['pa', 'Vergangenheit'], imp: ['im', 'Imperfekt'] };
 const WHO = [['yo'], ['tú'], ['él', 'ella', 'usted'], ['nosotros'], ['ellos', 'ellas', 'ustedes']];
+function verbStep(tense, inf, p, typed) {
+  const [f, name] = TENSE[tense], forms = C.verbs[inf][f], who = pick(WHO[p]), de = C.verbs[inf].de, key = 'v|' + tense + '|' + inf + '|' + p;
+  if (typed) return { k: 'type', label: name, q: who + ' ___', sub: inf + ' · ' + de, ans: [forms[p]], show: who + ' ' + forms[p], sayAfter: forms[p], key };
+  const wrong = [...new Set(forms.filter(x => x !== forms[p]))].slice(0, 3);
+  return mcOf(name, who + ' ___', forms[p], shuffle(wrong), { sub: inf + ' · ' + de, show: who + ' ' + forms[p], sayAfter: forms[p], key });
+}
 function verbOne(tense, groups, typed) {
-  const [f, name] = TENSE[tense];
+  const f = TENSE[tense][0];
   let inf, forms, k = 0;
   do { inf = pick(C.vgroups[tense][pick(groups)]); forms = C.verbs[inf] && C.verbs[inf][f]; } while (!forms && ++k < 50);
   if (!forms) return null;
-  const p = rnd(5), who = pick(WHO[p]), de = C.verbs[inf].de;
-  if (typed) return { k: 'type', label: name, q: who + ' ___', sub: inf + ' · ' + de, ans: [forms[p]], show: who + ' ' + forms[p], sayAfter: forms[p] };
-  const wrong = [...new Set(forms.filter(x => x !== forms[p]))].slice(0, 3);
-  return mcOf(name, who + ' ___', forms[p], shuffle(wrong), { sub: inf + ' · ' + de, show: who + ' ' + forms[p], sayAfter: forms[p] });
+  return verbStep(tense, inf, rnd(5), typed);
 }
 function verbSteps(tense, groups, nMc, nType) {
   const st = [];
@@ -390,6 +396,7 @@ function stepFor(k) {
   if (it.k === 's') return b >= 2 ? typeOf(it.s) : buildOf(it.s, it.u.sents);
   if (it.k === 'g') return b >= 2 ? gapType(it.g) : gapMc(it.g, it.u.gaps);
   if (it.k === 'p') return prepStep(it.p);
+  if (it.k === 'v') return verbStep(it.tense, it.inf, it.p, b >= 2);
   return null;
 }
 const prepStep = p => mcOf('Welches Wort fehlt?', p.text, p.a, p.wrong, { sub: p.de, key: p.key, show: p.text.replace('___', p.a), sayAfter: p.text.replace('___', p.a) });
@@ -433,7 +440,7 @@ let $body, $foot;
 function renderStep() {
   const st = ses.steps[ses.i];
   $body = h('div'); $foot = h('div', { class: 'foot' });
-  const ref = ses.ref || (st.k !== 'rule' && ses.rules && ses.rules.length ? { label: 'Regel', node: () => h('div', null, ses.rules.map(ruleNode)) } : null);
+  const ref = ses.ref || (st.k !== 'rule' && !ses.test && ses.rules && ses.rules.length ?{ label: 'Regel', node: () => h('div', null, ses.rules.map(ruleNode)) } : null);
   $app.replaceChildren(
     h('div', { class: 'top' }, h('button', { class: 'x', 'aria-label': 'Schließen', onclick: askQuit }, '×'),
       h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(100 * ses.i / ses.steps.length) + '%' })),
@@ -558,19 +565,32 @@ const R = {
     $body.append(h('div', { class: 'lab' }, st.label), h('div', { class: 'q long' }, st.q));
     if (st.points) $body.append(h('ul', { class: 'sub', style: 'padding-left:20px;margin:6px 0' }, st.points.map(p => h('li', null, p))));
     if (st.help) $body.append(h('div', { class: 'chips', style: 'margin:10px 0' }, st.help.map(x => h('span', { class: 'chip' }, x))));
-    const inp = h('textarea', { rows: st.big ? 7 : 3, autocapitalize: 'sentences', autocorrect: 'off', spellcheck: 'false', lang: 'es', placeholder: 'Schreib deine Antwort (oder sag sie laut) …', style: 'margin-top:12px' });
+    const inp = st.aloud ? null : h('textarea', { rows: st.big ? 7 : 3, autocapitalize: 'sentences', autocorrect: 'off', spellcheck: 'false', lang: 'es', placeholder: 'Schreib deine Antwort …', style: 'margin-top:12px' });
     const model = h('div', { class: 'fb', style: 'display:none' }, h('h3', null, 'Musterlösung'), h('div', { class: st.big ? 'txt' : 'ans' }, st.model, ' ', spBtn(st.model)),
-      h('p', { class: 'ex' }, 'Vergleiche selbst: War deine Antwort im Kern richtig?'),
+      h('p', { class: 'ex' }, st.aloud ? 'Hör die Lösung und sprich sie einmal nach. War dein Satz im Kern derselbe?' : 'Vergleiche Punkt für Punkt: Verbform und Zeit · Wortstellung · Schreibung und Akzente.'),
+      !st.aloud ? h('p', { class: 'ex' }, 'Dein Text wird gespeichert (Üben › Schreiben › Meine Texte) – so kann ihn später jemand korrigieren.') : null,
       h('div', { class: 'two', style: 'margin-top:14px' }, h('button', { class: 'btn bad', onclick: () => rate(false) }, 'Nicht ganz'), h('button', { class: 'btn good', onclick: () => rate(true) }, 'Passt')));
-    const show = h('button', { class: 'btn', onclick: () => { show.style.display = 'none'; model.style.display = 'block'; inp.blur(); model.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }, 'Lösung zeigen');
-    function rate(ok) { addTime(); if (ok) ses.right++; else ses.wrong++; ses.tick = Date.now(); ses.i++; if (ses.i >= ses.steps.length) finish(); else renderStep(); }
-    $body.append(inp); $foot.append(show, model);
+    const show = h('button', { class: 'btn', onclick: () => { show.style.display = 'none'; model.style.display = 'block'; if (inp) inp.blur(); if (st.aloud) speak(st.model); model.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }, st.aloud ? 'Gesagt – Lösung hören' : 'Lösung zeigen');
+    function rate(ok) {
+      const mine = inp ? inp.value.trim() : '';
+      if (mine) { S.wr.push({ d: today(), q: st.q, t: mine.slice(0, 2000), m: st.model, ok: ok ? 1 : 0 }); if (S.wr.length > 150) S.wr = S.wr.slice(-150); save(); }
+      addTime(); if (ok) ses.right++; else ses.wrong++; ses.tick = Date.now(); ses.i++; if (ses.i >= ses.steps.length) finish(); else renderStep();
+    }
+    if (inp) $body.append(inp); $foot.append(show, model);
   }
 };
 function finish() {
   addTime();
   const now = Date.now(), n = ses.right + ses.wrong, pct = n ? Math.round(100 * ses.right / n) : 100;
-  for (const k in ses.res) { const e = S.it[k] || [0, 0, 0]; if (ses.res[k]) e[0] = Math.min(e[0] + 1, 7); else { e[0] = 1; e[2] = (e[2] || 0) + 1; } e[1] = now + INT[e[0]]; S.it[k] = e; }
+  for (const k in ses.res) {
+    const e = S.it[k] || [0, 0, 0];
+    if (ses.res[k]) {
+      if (k.slice(0, 2) === 'v|' && !S.it[k]) continue;            // verb forms are drawn at random: only a form that went wrong joins the review queue
+      if (e[0] > 0 && e[1] > now) continue;                          // right again before it was due: no step up, the gap is what counts
+      e[0] = Math.min(e[0] + 1, 7);
+    } else { e[0] = 1; e[2] = (e[2] || 0) + 1; }
+    e[1] = now + INT[e[0]]; S.it[k] = e;
+  }
   const ok = !ses.test || pct >= 80;
   if (ses.lessonId) { const r = S.les[ses.lessonId] || { n: 0, best: 0 }; if (ok) r.n++; if (ses.test && ok) r.pass = true; r.best = Math.max(r.best || 0, pct); S.les[ses.lessonId] = r; }
   const d = today(), lg = S.log[d] || { sec: 0, r: 0, w: 0, l: 0 }; lg.sec += Math.round(ses.sec); lg.r += ses.right; lg.w += ses.wrong; if (ses.lessonId && ok) lg.l++; S.log[d] = lg;
@@ -690,11 +710,25 @@ function viewVerbs() {
 function viewTopics() {
   $app.replaceChildren(backBtn(), h('div', { class: 'hd', style: 'margin-top:0' }, h('div', null, h('h1', { style: 'font-size:24px' }, 'Wörter nach Thema'), h('p', null, 'Rund 600 Grundwörter. Jede Runde: 10 Wörter.'))),
     h('button', { class: 'btn', style: 'margin-bottom:14px', onclick: () => round('Wörter gemischt', () => topicSteps(null)) }, 'Gemischt aus dem Kurs'),
-    h('div', { class: 'card', style: 'padding:4px 16px' }, Object.keys(C.topics).map(t => { const ws = C.topics[t], k = ws.filter(w => box(w.key) >= 3).length; return h('button', { class: 'row', onclick: () => round(t, () => topicSteps(t)) },
+    h('div', { class: 'card', style: 'padding:4px 16px' }, Object.keys(C.topics).map(t => { const ws = C.topics[t], k = ws.filter(w => box(w.key) >= 5).length; return h('button', { class: 'row', onclick: () => round(t, () => topicSteps(t)) },
       h('span', { class: 'tx' }, h('b', null, t), h('span', null, k + ' von ' + ws.length + ' sicher')), h('span', { class: 'go' }, '›')); })));
+}
+function sayOut(n) {
+  const started = Object.values(UNITS).filter(u => u.sents && u.sents.length && lessons(u).some(l => S.les[l.id]));
+  const us = started.length >= 2 ? started : Object.values(UNITS).filter(u => u.sents && u.sents.length && !u.stage.review);
+  const st = []; for (let i = 0; i < n * 3 && st.length < n; i++) { const s = pick(pick(us).sents); if (!st.some(x => x.q === s.de)) st.push({ k: 'self', label: 'Sag es laut auf Spanisch', q: s.de, model: s.es[0], aloud: true }); }
+  return st;
+}
+function viewMyTexts() {
+  const all = S.wr.slice().reverse();
+  const plain = () => all.map(w => w.d + '\nAufgabe: ' + w.q + '\nMein Text: ' + w.t).join('\n\n');
+  $app.replaceChildren(backBtn(), h('div', { class: 'hd', style: 'margin-top:0' }, h('div', null, h('h1', { style: 'font-size:24px' }, 'Meine Texte'), h('p', null, 'Alles, was du selbst geschrieben hast. Die App kann freie Texte nicht korrigieren – gib sie jemandem, der Spanisch kann.'))),
+    all.length ? h('button', { class: 'btn', style: 'margin-bottom:14px', onclick: () => { const t = plain(); const done = () => toast('Kopiert – jetzt einfügen und korrigieren lassen'); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => toast('Kopieren hat nicht geklappt')); else toast('Kopieren geht in diesem Browser nicht'); } }, 'Alle Texte kopieren') : null,
+    all.length ? h('div', null, all.map(w => h('div', { class: 'card' }, h('div', { class: 'sub', style: 'font-size:13.5px' }, w.d + ' · ' + w.q), h('div', { class: 'txt', style: 'margin-top:8px' }, w.t)))) : h('div', { class: 'card sub' }, 'Noch nichts geschrieben.'));
 }
 function viewWrites() {
   $app.replaceChildren(backBtn(), h('div', { class: 'hd', style: 'margin-top:0' }, h('div', null, h('h1', { style: 'font-size:24px' }, 'Schreiben'), h('p', null, 'Kurze Texte über dich – mit Musterlösung zum Vergleichen.'))),
+    h('button', { class: 'btn sec2', style: 'margin-bottom:14px', onclick: () => push(viewMyTexts) }, 'Meine Texte' + (S.wr.length ? ' (' + S.wr.length + ')' : '')),
     h('div', { class: 'card', style: 'padding:4px 16px' }, C.writes.map(w => h('button', { class: 'row', onclick: () => startSession({ title: 'Schreiben', steps: [{ k: 'self', label: 'Schreiben', q: w.q, points: [w.de], help: w.help, model: w.model, big: true }] }) },
       h('span', { class: 'tx' }, h('b', null, w.de), h('span', null, w.q)), h('span', { class: 'go' }, '›')))));
 }
@@ -713,12 +747,13 @@ function viewPractice() {
       m('Hören', allOf('[ld]').length + ' Texte und Dialoge', () => push(() => listView('Hören', 'Erst hören, dann Fragen, dann der Text.', allOf('[ld]')))),
       m('Lesen', allOf('r').length + ' Texte mit Aufgaben', () => push(() => listView('Lesen', 'Text, Übersetzung auf Tippen, dann Aufgaben.', allOf('r')))),
       m('Schreiben', C.writes.length + ' Themen mit Musterlösung', () => push(viewWrites)),
+      m('Sprechen', 'Laut sagen, dann die Lösung hören', () => round('Sprechen', () => sayOut(10))),
       weak ? m('Meine Fehler', (weak === 1 ? '1 Aufgabe, die schon mal falsch war' : weak + ' Aufgaben, die schon mal falsch waren'), () => round('Meine Fehler', weakSteps)) : null));
 }
 function streak() { let n = 0; const d = new Date(); for (let i = 0; i < 400; i++) { const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); if (S.log[k] && (S.log[k].sec > 0 || S.log[k].r + S.log[k].w > 0)) n++; else if (i > 0) break; d.setDate(d.getDate() - 1); } return n; }
 function viewMe() {
   const lg = S.log[today()] || { sec: 0, r: 0, w: 0 }, tot = Object.values(S.log).reduce((a, x) => a + x.sec, 0);
-  const its = Object.keys(S.it).filter(k => ITEM[k]), sure = its.filter(k => S.it[k][0] >= 4).length;
+  const its = Object.keys(S.it).filter(k => ITEM[k]), sure = its.filter(k => S.it[k][0] >= 5).length;   // box 5 = still right after a gap of a day or more
   const allL = Object.values(UNITS).flatMap(lessons), dl = allL.filter(done).length;
   const code = h('textarea', { rows: 3, placeholder: 'Sicherungs-Code hier einfügen …', style: 'font-size:13px;margin:10px 0' });
   let armed = false;
@@ -728,7 +763,7 @@ function viewMe() {
       h('div', { class: 'tile' }, h('b', null, fmtMin(lg.sec) + ' Min'), h('span', null, 'heute gelernt')),
       h('div', { class: 'tile' }, h('b', null, streak() + (streak() === 1 ? ' Tag' : ' Tage')), h('span', null, 'in Folge')),
       h('div', { class: 'tile' }, h('b', null, dl + ' / ' + allL.length), h('span', null, 'Lektionen geschafft')),
-      h('div', { class: 'tile' }, h('b', null, sure + ' / ' + its.length), h('span', null, 'geübte Aufgaben sitzen'))),
+      h('div', { class: 'tile' }, h('b', null, sure + ' / ' + its.length), h('span', null, 'sitzen – auch einen Tag später noch gewusst'))),
     h('div', { class: 'card' }, h('b', null, 'Etappen'), C.stages.map(st => { const L = st.units.flatMap(lessons), d = L.filter(done).length; return h('div', { style: 'margin-top:12px' },
       h('div', { style: 'display:flex;justify-content:space-between;font-size:15px;margin-bottom:5px' }, h('span', null, st.t), h('span', { class: 'muted' }, d + ' / ' + L.length)), h('div', { class: 'bar g' }, h('i', { style: 'width:' + (L.length ? 100 * d / L.length : 0) + '%' }))); })),
     h('div', { class: 'card' }, h('b', null, 'Dein Start'),
