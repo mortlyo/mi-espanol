@@ -187,7 +187,7 @@ const paint = (...kids) => $app.replaceChildren(...kids.flat(9).filter(k => k !=
 function load() {
   try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
   if (!S || typeof S !== 'object') S = { v: 1, name: '', started: false, sound: true, slow: false, les: {}, it: {}, log: {}, open: {} };
-  for (const k of ['les', 'it', 'log', 'open']) if (!S[k]) S[k] = {};
+  for (const k of ['les', 'it', 'log', 'open', 'run']) if (!S[k]) S[k] = {};   // run = lessons left before the end, by lesson id
   if (!Array.isArray(S.wr)) S.wr = [];   // the learner's own written texts, kept so someone can correct them later
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } }
@@ -234,7 +234,7 @@ function chunk(a, n) { const o = []; for (let i = 0; i < a.length; i += n) o.pus
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const fmtMin = s => s < 60 ? '0' : String(Math.round(s / 60));
 function toast(t) { $toast.textContent = t; $toast.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => $toast.classList.remove('on'), 1800); }
-function modal(node) { $modal.replaceChildren(h('div', { class: 'sheet' }, h('div', { class: 'mx' }, h('button', { 'aria-label': 'Schließen', onclick: closeModal }, '×')), node, h('button', { class: 'btn sec2', style: 'margin-top:16px', onclick: closeModal }, 'Schließen'))); $modal.classList.add('on'); }
+function modal(node, label) { $modal.replaceChildren(h('div', { class: 'sheet' }, h('div', { class: 'mx' }, h('button', { 'aria-label': 'Schließen', onclick: closeModal }, '×')), node, h('button', { class: 'btn sec2', style: 'margin-top:16px', onclick: closeModal }, label || 'Schließen'))); $modal.classList.add('on'); }
 function closeModal() { $modal.classList.remove('on'); $modal.replaceChildren(); }
 $modal.addEventListener('click', e => { if (e.target === $modal) closeModal(); });
 const ICON = {
@@ -462,14 +462,49 @@ function numSteps() {
 function startSession(o) {
   if (!o.steps || !o.steps.length) { toast('Dafür gibt es noch keine Aufgaben.'); return; }
   ses = Object.assign({ i: 0, right: 0, wrong: 0, res: {}, sec: 0, tick: Date.now() }, o);
-  document.body.classList.add('ses'); window.scrollTo(0, 0); renderStep();
+  document.body.classList.add('ses'); window.scrollTo(0, 0);
+  if (ses.i >= ses.steps.length) return finish();   // a lesson taken up again after its last answer
+  renderStep();
 }
 function addTime() { const n = Date.now(); ses.sec += Math.min((n - ses.tick) / 1000, 90); ses.tick = n; }
 function endSession() { ses = null; document.body.classList.remove('ses'); try { speechSynthesis.cancel(); } catch (e) { } render(); }
 function askQuit() {
-  if (ses.i === 0) return endSession();
-  modal(h('div', null, h('h2', { style: 'font-size:21px;margin-bottom:6px' }, 'Lektion abbrechen?'), h('p', { class: 'sub', style: 'margin-bottom:14px' }, 'Der Fortschritt dieser Runde geht verloren.'),
-    h('button', { class: 'btn bad', onclick: () => { closeModal(); endSession(); } }, 'Abbrechen')));
+  const les = !!ses.lessonId;
+  if (ses.i === 0 && (les || !Object.keys(ses.res).length)) return endSession();
+  modal(h('div', null, h('h2', { style: 'font-size:21px;margin-bottom:6px' }, les ? 'Lektion unterbrechen?' : 'Runde beenden?'),
+    h('p', { class: 'sub', style: 'margin-bottom:14px' }, les ? 'Dein Stand ist gespeichert. Du kannst später an dieser Stelle weitermachen.' : 'Deine Antworten bis hier zählen.'),
+    h('button', { class: 'btn', onclick: () => { closeModal(); leave(); } }, les ? 'Unterbrechen' : 'Beenden')), les ? 'Weiterlernen' : 'Weiterüben');
+}
+// Leaving before the end loses nothing: a lesson keeps its place (S.run, written by keep), a practice round counts what was answered.
+function leave() {
+  addTime();
+  if (!ses.lessonId) bank(ses, false); else if (S.run[ses.lessonId]) S.run[ses.lessonId].sec = ses.sec;
+  save(); endSession();
+}
+// The place in a lesson is stored after every answer and every step, so a closed app loses nothing either. i = the step to go on with.
+function keep(i) {
+  if (!ses.lessonId) return;
+  S.run[ses.lessonId] = { i, at: Date.now(), steps: ses.steps, res: ses.res, right: ses.right, wrong: ses.wrong, sec: ses.sec, known: ses.known };
+  const ids = Object.keys(S.run);
+  if (ids.length > 12) dropRun(ids.sort((a, b) => S.run[a].at - S.run[b].at)[0]);   // the oldest one goes, its answers are counted
+  save();
+}
+// an unfinished lesson that is given up still counts the answers given in it
+function dropRun(id) { const r = S.run[id]; if (!r) return; delete S.run[id]; bank(r, false); }
+// What a session's answers change: the boxes of its items and the day's log. o = the running session or a stored unfinished lesson.
+function bank(o, lessonDone) {
+  const now = Date.now();
+  for (const k in o.res) {
+    if (!ITEM[k]) continue;                                          // a stored lesson may name a task the course no longer has
+    const e = S.it[k] || [0, 0, 0];
+    if (o.res[k]) {
+      if (k.slice(0, 2) === 'v|' && !S.it[k]) continue;            // verb forms are drawn at random: only a form that went wrong joins the review queue
+      if (e[0] > 0 && e[1] > now) continue;                          // right again before it was due: no step up, the gap is what counts
+      e[0] = Math.min(e[0] + 1, 7);
+    } else { e[0] = 1; e[2] = (e[2] || 0) + 1; }
+    e[1] = now + INT[e[0]]; S.it[k] = e;
+  }
+  const d = today(), lg = S.log[d] || { sec: 0, r: 0, w: 0, l: 0 }; lg.sec += Math.round(o.sec); lg.r += o.right; lg.w += o.wrong; if (lessonDone) lg.l++; S.log[d] = lg;
 }
 let $body, $foot;
 function renderStep() {
@@ -489,7 +524,7 @@ function renderStep() {
 const nextBtn = (label, cls) => h('button', { class: 'btn ' + (cls || ''), id: 'next', onclick: next }, label || 'Weiter');
 function next() {
   addTime(); ses.i++;
-  if (ses.i >= ses.steps.length) finish(); else renderStep();
+  if (ses.i >= ses.steps.length) finish(); else { keep(ses.i); renderStep(); }
 }
 function answer(ok, fb) {
   const st = ses.steps[ses.i]; fb = fb || {};
@@ -498,6 +533,7 @@ function answer(ok, fb) {
   if (st.key) { if (!(st.key in ses.res)) ses.res[st.key] = true; if (!ok) ses.res[st.key] = false; }
   let pushed = false;
   if (!ok && !st.noRetry && !ses.test && (st.tries || 0) < 2) { ses.steps.push(Object.assign({}, st, { retry: true, tries: (st.tries || 0) + 1 })); pushed = true; }
+  keep(ses.i + 1);   // this answer counts: taken up again, the lesson goes on with the next step
   const say = st.sayAfter || (st.audio ? st.say : null);
   const box2 = h('div', { class: 'fb' + (ok ? '' : ' bad') },
     h('h3', null, ok ? (fb.note ? 'Richtig – ' + fb.note : pick(['Richtig!', '¡Muy bien!', '¡Eso!', 'Genau!', '¡Correcto!'])) : 'Nicht ganz'),
@@ -620,26 +656,17 @@ const R = {
     function rate(ok) {
       const mine = inp ? inp.value.trim() : '';
       if (mine) { S.wr.push({ d: today(), q: st.q, t: mine.slice(0, 2000), m: st.model, ok: ok ? 1 : 0 }); if (S.wr.length > 150) S.wr = S.wr.slice(-150); save(); }
-      addTime(); if (ok) ses.right++; else ses.wrong++; ses.tick = Date.now(); ses.i++; if (ses.i >= ses.steps.length) finish(); else renderStep();
+      addTime(); if (ok) ses.right++; else ses.wrong++; ses.tick = Date.now(); ses.i++; if (ses.i >= ses.steps.length) finish(); else { keep(ses.i); renderStep(); }
     }
     if (inp) $body.append(inp); $foot.append(show, model);
   }
 };
 function finish() {
   addTime();
-  const now = Date.now(), n = ses.right + ses.wrong, pct = n ? Math.round(100 * ses.right / n) : 100;
-  for (const k in ses.res) {
-    const e = S.it[k] || [0, 0, 0];
-    if (ses.res[k]) {
-      if (k.slice(0, 2) === 'v|' && !S.it[k]) continue;            // verb forms are drawn at random: only a form that went wrong joins the review queue
-      if (e[0] > 0 && e[1] > now) continue;                          // right again before it was due: no step up, the gap is what counts
-      e[0] = Math.min(e[0] + 1, 7);
-    } else { e[0] = 1; e[2] = (e[2] || 0) + 1; }
-    e[1] = now + INT[e[0]]; S.it[k] = e;
-  }
+  const n = ses.right + ses.wrong, pct = n ? Math.round(100 * ses.right / n) : 100;
   const ok = !ses.test || pct >= 80;
-  if (ses.lessonId) { const r = S.les[ses.lessonId] || { n: 0, best: 0 }; if (ok) r.n++; if (ses.test && ok) r.pass = true; r.best = Math.max(r.best || 0, pct); S.les[ses.lessonId] = r; }
-  const d = today(), lg = S.log[d] || { sec: 0, r: 0, w: 0, l: 0 }; lg.sec += Math.round(ses.sec); lg.r += ses.right; lg.w += ses.wrong; if (ses.lessonId && ok) lg.l++; S.log[d] = lg;
+  if (ses.lessonId) { const r = S.les[ses.lessonId] || { n: 0, best: 0 }; if (ok) r.n++; if (ses.test && ok) r.pass = true; r.best = Math.max(r.best || 0, pct); S.les[ses.lessonId] = r; delete S.run[ses.lessonId]; }
+  bank(ses, !!ses.lessonId && ok);
   save();
   const o = ses, nl = o.lessonId ? nextLesson() : null; ses = null;
   try { speechSynthesis.cancel(); } catch (e) { }
@@ -656,8 +683,24 @@ function finish() {
     h('button', { class: 'btn sec2', onclick: () => { document.body.classList.remove('ses'); render(); } }, 'Zurück zur Übersicht'));
   window.scrollTo(0, 0);
 }
+const sesOf = (l, o) => Object.assign({ title: l.u.t + ' · ' + l.t, lessonId: l.id, test: !!l.test, rules: l.u.rules, ref: l.ref ? l.ref() : null, again: () => startLesson(l) }, o);
+const lessonById = id => { const u = UNITS[id.split(':')[0]]; return u ? lessons(u).find(l => l.id === id) : null; };
+const runAt = r => 'Aufgabe ' + Math.min(r.i + 1, r.steps.length) + ' von ' + r.steps.length;
 function startLesson(l) {
-  startSession({ title: l.u.t + ' · ' + l.t, steps: l.make(), lessonId: l.id, test: !!l.test, rules: l.u.rules, ref: l.ref ? l.ref() : null, again: () => startLesson(l) });
+  const run = S.run[l.id];
+  if (!run) return startSession(sesOf(l, { steps: l.make() }));
+  modal(h('div', null, h('h2', { style: 'font-size:21px;margin-bottom:6px' }, 'Weitermachen?'), h('p', { class: 'sub', style: 'margin-bottom:14px' }, 'Du hast diese Lektion unterbrochen – bei ' + runAt(run) + '.'),
+    h('button', { class: 'btn', style: 'margin-bottom:10px', onclick: () => { closeModal(); resumeLesson(l); } }, 'Weitermachen'),
+    h('button', { class: 'btn sec2', onclick: () => { closeModal(); dropRun(l.id); save(); startLesson(l); } }, 'Neu starten')));
+}
+// Takes a stored lesson up again. A stored step is plain data; the two step kinds that show a text get their text back from the lesson.
+function resumeLesson(l) {
+  const run = S.run[l.id];
+  try {
+    const fresh = l.make();
+    run.steps.forEach(st => { const f = (st.k === 'text' || st.k === 'audio') && fresh.find(x => x.k === st.k); if (f && f.node) st.node = f.node; });
+    startSession(sesOf(l, { steps: run.steps, i: run.i, res: run.res, right: run.right, wrong: run.wrong, sec: run.sec, known: run.known }));
+  } catch (e) { dropRun(l.id); save(); ses = null; startLesson(l); }   // a stored lesson that no longer fits the app: its answers count, the lesson starts new
 }
 
 // ===================== practice modes =====================
@@ -715,7 +758,9 @@ function offlinePill() { return h('span', { class: 'pill' + (offline ? '' : ' of
 function viewLearn() {
   const nl = nextLesson(), due = dueKeys().length;
   const kids = [h('div', { class: 'hd' }, h('div', null, h('h1', null, 'Mi Español'), h('p', null, '¡Hola' + (S.name ? ', ' + S.name : '') + '!')), offlinePill())];
-  if (nl) { const [a, b] = unitProg(nl.u); kids.push(h('button', { class: 'card next', onclick: () => startLesson(nl) }, h('small', null, 'Weiter lernen'), h('b', null, nl.u.t), h('span', null, nl.t + ' · Lektion ' + (a + 1) + ' von ' + b), h('i', null, 'Start ›'))); }
+  const rid = Object.keys(S.run).sort((a, b) => S.run[b].at - S.run[a].at)[0], rl = rid && lessonById(rid);
+  if (rl) kids.push(h('button', { class: 'card next', onclick: () => resumeLesson(rl) }, h('small', null, 'Unterbrochene Lektion'), h('b', null, rl.u.t), h('span', null, rl.t + ' · ' + runAt(S.run[rid])), h('i', null, 'Weiter ›')));
+  if (nl && nl !== rl) { const [a, b] = unitProg(nl.u); kids.push(h('button', { class: 'card next', onclick: () => startLesson(nl) }, h('small', null, 'Weiter lernen'), h('b', null, nl.u.t), h('span', null, nl.t + ' · Lektion ' + (a + 1) + ' von ' + b), h('i', null, 'Start ›'))); }
   if (due) kids.push(h('button', { class: 'card', style: 'display:flex;align-items:center;gap:12px;width:100%', onclick: startReview }, h('span', { class: 'dot' }, due), h('span', { class: 'tx', style: 'flex:1' }, h('b', null, 'Wiederholen'), h('span', { class: 'sub', style: 'display:block' }, due + ' fällig – hält das Gelernte fest')), h('span', { class: 'go' }, '›')));
   for (const st of C.stages) {
     const units = st.units, nd = units.filter(unitDone).length, open = !!S.open[st.id];
@@ -737,13 +782,13 @@ function viewUnit(u) {
     (u.rules || []).length ? h('div', { class: 'chips', style: 'margin-bottom:12px' }, u.rules.map(r => h('button', { class: 'chip', onclick: () => modal(ruleNode(r)) }, 'Regel: ' + r.t))) : null,
     h('div', { class: 'card', style: 'padding:4px 16px' }, L.map((l, i) => h('button', { class: 'row', onclick: () => startLesson(l) },
       h('span', { class: 'dot' + (done(l) ? ' done' : ' idle') }, done(l) ? '✓' : i + 1),
-      h('span', { class: 'tx' }, h('b', null, l.t), h('span', null, l.d)), h('span', { class: 'go' }, '›')))),
+      h('span', { class: 'tx' }, h('b', null, l.t), h('span', null, S.run[l.id] ? 'Unterbrochen · ' + runAt(S.run[l.id]) : l.d)), h('span', { class: 'go' }, '›')))),
     t && !passed(u) ? h('button', { class: 'btn sec2', onclick: () => startLesson(t) }, 'Kann ich schon – direkt zum Test') : null);
 }
 function listView(title, sub, ls) {
   paint(backBtn(), h('div', { class: 'hd', style: 'margin-top:0' }, h('div', null, h('h1', { style: 'font-size:24px' }, title), h('p', null, sub))),
     h('div', { class: 'card', style: 'padding:4px 16px' }, ls.map(l => h('button', { class: 'row', onclick: () => startLesson(l) },
-      h('span', { class: 'dot' + (done(l) ? ' done' : ' idle') }, done(l) ? '✓' : '·'), h('span', { class: 'tx' }, h('b', null, l.t.replace(/^(Hören|Lesen): /, '')), h('span', null, l.u.stage.t + ' · ' + l.d)), h('span', { class: 'go' }, '›')))));
+      h('span', { class: 'dot' + (done(l) ? ' done' : ' idle') }, done(l) ? '✓' : '·'), h('span', { class: 'tx' }, h('b', null, l.t.replace(/^(Hören|Lesen): /, '')), h('span', null, S.run[l.id] ? 'Unterbrochen · ' + runAt(S.run[l.id]) : l.u.stage.t + ' · ' + l.d)), h('span', { class: 'go' }, '›')))));
 }
 function viewVerbs() {
   let tense = viewVerbs.t || 'pres', typed = viewVerbs.m !== false;
